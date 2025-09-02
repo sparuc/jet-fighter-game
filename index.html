@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Island Strike</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #0c0c1e;
+            color: #e0e0e0;
+            font-family: 'Orbitron', sans-serif;
+            overflow: hidden;
+        }
+        #game-container {
+            position: relative;
+            border: 2px solid #3a8dff;
+            box-shadow: 0 0 25px rgba(58, 141, 255, 0.5);
+            background: #000;
+            width: 100%;
+            max-width: 1000px;
+            aspect-ratio: 16 / 9;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(to bottom, #0a1028 0%, #1a284a 60%, #3a5c88 100%);
+        }
+        #ui-container {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            right: 15px;
+            display: flex;
+            justify-content: space-between;
+            pointer-events: none;
+            text-shadow: 0 0 5px #000;
+        }
+        .ui-element {
+            background: rgba(0, 0, 0, 0.4);
+            padding: 8px 15px;
+            border-radius: 8px;
+            border: 1px solid rgba(58, 141, 255, 0.5);
+        }
+        #fuel-gauge {
+            width: 200px;
+            height: 20px;
+            background-color: #333;
+            border-radius: 5px;
+            border: 1px solid #555;
+            overflow: hidden;
+        }
+        #fuel-bar {
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(to right, #ff4e4e, #f7ff3a, #52ff52);
+            background-size: 200% 100%;
+            background-position: 0%;
+            transition: background-position 0.2s, width 0.2s;
+        }
+        #message-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(12, 12, 30, 0.85);
+            padding: 40px;
+            border-radius: 15px;
+            text-align: center;
+            border: 2px solid #3a8dff;
+            box-shadow: 0 0 20px rgba(58, 141, 255, 0.7);
+            display: none; /* Initially hidden */
+            flex-direction: column;
+            gap: 20px;
+        }
+        #message-box h2 {
+            margin: 0;
+            font-size: 2.5em;
+            color: #ffc83a;
+        }
+        #message-box p {
+            margin: 0;
+            font-size: 1.2em;
+        }
+        #message-box button {
+            padding: 12px 25px;
+            font-family: 'Orbitron', sans-serif;
+            background-color: #3a8dff;
+            border: none;
+            color: #fff;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 1em;
+            transition: background-color 0.3s, transform 0.2s;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+        }
+        #message-box button:hover {
+            background-color: #5fa1ff;
+            transform: translateY(-2px);
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    <div id="ui-container">
+        <div class="ui-element">
+            <span>DISTANCE: </span><span id="distance">0</span> km
+        </div>
+        <div class="ui-element">
+            <span>TARGET: </span><span id="target-distance">0</span> km
+        </div>
+        <div class="ui-element">
+            <span>FUEL:</span>
+            <div id="fuel-gauge"><div id="fuel-bar"></div></div>
+        </div>
+    </div>
+    <div id="message-box">
+        <h2 id="message-title">MISSION START</h2>
+        <p id="message-text">Travel across the island and land safely. Use UP/DOWN arrow keys to navigate. Avoid enemy fire and crashing into the terrain.</p>
+        <button id="startButton">Start Game</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // UI Elements
+    const distanceEl = document.getElementById('distance');
+    const targetDistanceEl = document.getElementById('target-distance');
+    const fuelBarEl = document.getElementById('fuel-bar');
+    const messageBox = document.getElementById('message-box');
+    const messageTitle = document.getElementById('message-title');
+    const messageText = document.getElementById('message-text');
+    const startButton = document.getElementById('startButton');
+
+    let animationFrameId;
+    let gameState = 'start'; // 'start', 'takeoff', 'playing', 'gameOver', 'won'
+
+    // Game constants
+    const LEVEL_WIDTH = 15000;
+    const RUNWAY_LENGTH = 400;
+    const LANDING_ZONE_START = LEVEL_WIDTH - 500;
+    const LANDING_PAD_HEIGHT = 50;
+    const PLAYER_HORIZONTAL_SPEED = 2.5;
+
+    // Player state
+    let player;
+    let keys = {
+        ArrowUp: false,
+        ArrowDown: false
+    };
+
+    // World state
+    let cameraX = 0;
+    let terrainPoints = [];
+    let enemies = [];
+    let projectiles = [];
+    let fuelTankers = [];
+    let clouds = [];
+
+    function resizeCanvas() {
+        const container = document.getElementById('game-container');
+        canvas.width = container.clientWidth;
+        canvas.height = container.clientHeight;
+    }
+
+    // --- Game Object Classes ---
+    class Player {
+        constructor() {
+            this.x = 50; // Start at the left for takeoff
+            this.y = canvas.height / 3;
+            this.width = 50;
+            this.height = 20;
+            this.velocityY = 0;
+            this.gravity = 0.08;
+            this.lift = -0.2;
+            this.maxFuel = 100;
+            this.fuel = this.maxFuel;
+            this.fuelConsumption = 0.03;
+        }
+
+        update() {
+            if (keys.ArrowUp && this.fuel > 0) {
+                this.velocityY += this.lift;
+                this.fuel -= this.fuelConsumption * 2;
+            }
+            if (keys.ArrowDown) {
+                this.velocityY += this.gravity * 1.5;
+            }
+            this.velocityY += this.gravity;
+            this.y += this.velocityY;
+
+            this.fuel -= this.fuelConsumption;
+
+            // Prevent going off-screen vertically
+            if (this.y < 0) {
+                this.y = 0;
+                this.velocityY = 0;
+            }
+            if (this.y + this.height > canvas.height) {
+                this.y = canvas.height - this.height;
+                this.velocityY = 0;
+            }
+
+            if (this.fuel <= 0) {
+                this.fuel = 0;
+                endGame(false, "OUT OF FUEL");
+            }
+        }
+
+        draw() {
+            ctx.fillStyle = '#c0c0c0'; // Silver
+            ctx.beginPath();
+            ctx.moveTo(this.x, this.y + this.height / 2);
+            ctx.lineTo(this.x + this.width, this.y + this.height / 2);
+            ctx.lineTo(this.x + this.width * 0.8, this.y);
+            ctx.lineTo(this.x + this.width * 0.3, this.y);
+            ctx.closePath();
+            ctx.fill();
+
+            // Cockpit
+            ctx.fillStyle = '#3a8dff';
+            ctx.beginPath();
+            ctx.arc(this.x + this.width * 0.8, this.y + this.height / 2 - 2, 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Thruster flame when moving up
+            if (keys.ArrowUp && this.fuel > 0) {
+                ctx.fillStyle = `rgba(255, ${100 + Math.random() * 100}, 0, 0.8)`;
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y + this.height * 0.25);
+                ctx.lineTo(this.x, this.y + this.height * 0.75);
+                ctx.lineTo(this.x - 15 - Math.random() * 10, this.y + this.height / 2);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+        
+        refuel(amount) {
+            this.fuel += amount;
+            if (this.fuel > this.maxFuel) {
+                this.fuel = this.maxFuel;
+            }
+        }
+    }
+
+    class Cloud {
+        constructor(x, y) {
+            this.x = x;
+            this.y = y;
+            this.parts = [];
+            const partCount = 5 + Math.floor(Math.random() * 5);
+            for(let i = 0; i < partCount; i++) {
+                this.parts.push({
+                    dx: (Math.random() - 0.5) * 80,
+                    dy: (Math.random() - 0.5) * 20,
+                    radius: 20 + Math.random() * 20
+                });
+            }
+        }
+
+        getBounds() {
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            this.parts.forEach(p => {
+                minX = Math.min(minX, this.x + p.dx - p.radius);
+                minY = Math.min(minY, this.y + p.dy - p.radius);
+                maxX = Math.max(maxX, this.x + p.dx + p.radius);
+                maxY = Math.max(maxY, this.y + p.dy + p.radius);
+            });
+            return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+        }
+
+        draw() {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+            this.parts.forEach(p => {
+                ctx.beginPath();
+                ctx.arc(this.x + p.dx - cameraX, this.y + p.dy, p.radius, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+    }
+
+    class Projectile {
+        constructor(x, y) {
+            this.x = x;
+            this.y = y;
+            this.radius = 5;
+            this.speed = 4;
+            // Aim at the player's general area
+            const angle = Math.atan2(player.y - this.y, (player.x + cameraX) - this.x);
+            this.velocityX = Math.cos(angle) * this.speed;
+            this.velocityY = Math.sin(angle) * this.speed;
+        }
+
+        update() {
+            this.x += this.velocityX;
+            this.y += this.velocityY;
+        }
+
+        draw() {
+            ctx.fillStyle = 'orange';
+            ctx.beginPath();
+            ctx.arc(this.x - cameraX, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    class Enemy {
+        constructor(x, y) {
+            this.x = x;
+            this.y = y;
+            this.width = 30;
+            this.height = 15;
+            this.fireRate = 2000; // milliseconds
+            this.lastFireTime = Date.now() + Math.random() * this.fireRate;
+        }
+
+        update() {
+            // Fire projectile if player is close and it's time to fire
+            const onScreenX = this.x - cameraX;
+            if (onScreenX > 0 && onScreenX < canvas.width && Date.now() - this.lastFireTime > this.fireRate) {
+                projectiles.push(new Projectile(this.x, this.y));
+                this.lastFireTime = Date.now();
+            }
+        }
+
+        draw() {
+            ctx.fillStyle = '#ff4141';
+            ctx.fillRect(this.x - cameraX - this.width / 2, this.y - this.height, this.width, this.height);
+            ctx.fillStyle = '#b82e2e';
+            ctx.beginPath();
+            ctx.arc(this.x - cameraX, this.y, this.width / 3, Math.PI, 0);
+            ctx.fill();
+        }
+    }
+
+    class FuelTanker {
+        constructor(x, y) {
+            this.x = x;
+            this.y = y;
+            this.width = 80;
+            this.height = 30;
+            this.collected = false;
+        }
+        
+        draw() {
+            if(this.collected) return;
+            ctx.fillStyle = '#4CAF50'; // Green
+            ctx.fillRect(this.x - cameraX, this.y, this.width, this.height);
+            ctx.fillStyle = 'white';
+            ctx.font = '14px Orbitron';
+            ctx.textAlign = 'center';
+            ctx.fillText('FUEL', this.x - cameraX + this.width / 2, this.y + this.height / 1.5);
+        }
+    }
+
+    // --- World Generation ---
+    function generateTerrain() {
+        terrainPoints = [];
+        let y = canvas.height * 0.8;
+        // Flat runway
+        for (let i = 0; i < RUNWAY_LENGTH; i++) {
+            terrainPoints.push(y);
+        }
+        // Rough terrain
+        for (let i = RUNWAY_LENGTH; i < LEVEL_WIDTH; i++) {
+            terrainPoints.push(y);
+            y += (Math.random() - 0.5) * 2;
+            if (y < canvas.height * 0.6) y = canvas.height * 0.6;
+            if (y > canvas.height * 0.95) y = canvas.height * 0.95;
+        }
+        // Flatten landing zone
+        const landingY = terrainPoints[LANDING_ZONE_START];
+        for (let i = LANDING_ZONE_START; i < LEVEL_WIDTH; i++) {
+            terrainPoints[i] = landingY;
+        }
+    }
+
+    function populateWorld() {
+        enemies = [];
+        fuelTankers = [];
+        clouds = [];
+        for (let i = 500; i < LANDING_ZONE_START - 500; i += Math.random() * 500 + 400) {
+            const terrainIndex = Math.floor(i);
+            if(terrainPoints[terrainIndex]) {
+                enemies.push(new Enemy(i, terrainPoints[terrainIndex]));
+            }
+        }
+        for (let i = 1000; i < LANDING_ZONE_START - 500; i += Math.random() * 1500 + 1000) {
+            fuelTankers.push(new FuelTanker(i, canvas.height * (0.2 + Math.random() * 0.3)));
+        }
+        for (let i = 800; i < LANDING_ZONE_START - 500; i += Math.random() * 600 + 300) {
+            clouds.push(new Cloud(i, canvas.height * (0.1 + Math.random() * 0.4)));
+        }
+    }
+
+    // --- Drawing Functions ---
+    function drawTerrain() {
+        ctx.strokeStyle = '#8B4513';
+        ctx.fillStyle = '#A0522D';
+        ctx.lineWidth = 3;
+
+        ctx.beginPath();
+        ctx.moveTo(0, canvas.height);
+        
+        const start = Math.floor(cameraX);
+        const end = Math.min(start + canvas.width + 2, terrainPoints.length);
+
+        for (let i = start; i < end; i++) {
+            ctx.lineTo(i - start, terrainPoints[i]);
+        }
+        ctx.lineTo(canvas.width, canvas.height);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+    }
+    
+    function drawLandingPad() {
+        const padX = LANDING_ZONE_START - cameraX;
+        if(padX > canvas.width) return;
+        
+        const padY = terrainPoints[LANDING_ZONE_START] - LANDING_PAD_HEIGHT;
+        const padWidth = LEVEL_WIDTH - LANDING_ZONE_START;
+
+        ctx.fillStyle = '#666';
+        ctx.fillRect(padX, padY, padWidth, LANDING_PAD_HEIGHT);
+        
+        // Markings
+        ctx.fillStyle = '#FFFF00';
+        for (let i = 0; i < 5; i++) {
+            ctx.fillRect(padX + 50 + i * 100, padY + 10, 60, 5);
+            ctx.fillRect(padX + 50 + i * 100, padY + LANDING_PAD_HEIGHT - 15, 60, 5);
+        }
+        ctx.font = '24px Orbitron';
+        ctx.textAlign = 'center';
+        ctx.fillText('H', padX + padWidth / 2, padY + 35);
+    }
+    
+    function drawStars() {
+        if (!this.stars) {
+            this.stars = [];
+            for (let i = 0; i < 100; i++) {
+                this.stars.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height * 0.7,
+                    radius: Math.random() * 1.5,
+                    alpha: Math.random()
+                });
+            }
+        }
+        this.stars.forEach(star => {
+            ctx.fillStyle = `rgba(255, 255, 255, ${star.alpha})`;
+            ctx.beginPath();
+            ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }
+
+
+    // --- Game Logic ---
+    function handleInteractions() {
+        // Player vs Terrain
+        const playerGroundX = Math.floor(player.x + cameraX);
+        if (playerGroundX >= 0 && playerGroundX < terrainPoints.length) {
+            if (player.y + player.height > terrainPoints[playerGroundX]) {
+                if(playerGroundX > LANDING_ZONE_START && Math.abs(player.velocityY) < 1.5) {
+                    endGame(true, "LANDING SUCCESSFUL!");
+                } else {
+                    endGame(false, "CRASHED INTO TERRAIN");
+                }
+                return;
+            }
+        }
+
+        // Player vs Projectiles
+        for (let i = projectiles.length - 1; i >= 0; i--) {
+            const p = projectiles[i];
+            const dist = Math.hypot(p.x - (player.x + cameraX), p.y - player.y);
+            if (dist < player.width / 2 + p.radius) {
+                endGame(false, "HIT BY ENEMY FIRE");
+                return;
+            }
+        }
+        
+        // Player vs Fuel Tankers
+        for (let i = fuelTankers.length - 1; i >= 0; i--) {
+            const ft = fuelTankers[i];
+            if (!ft.collected) {
+                const tankerRect = { x: ft.x, y: ft.y, width: ft.width, height: ft.height };
+                const playerRect = { x: player.x + cameraX, y: player.y, width: player.width, height: player.height };
+
+                if (playerRect.x < tankerRect.x + tankerRect.width &&
+                    playerRect.x + playerRect.width > tankerRect.x &&
+                    playerRect.y < tankerRect.y + tankerRect.height &&
+                    playerRect.y + playerRect.height > tankerRect.y) {
+                    
+                    ft.collected = true;
+                    player.refuel(50); // Refuel by 50
+                }
+            }
+        }
+        
+        // Player vs Clouds
+        let inCloud = false;
+        for (const cloud of clouds) {
+            const cloudBounds = cloud.getBounds();
+            const playerRect = { x: player.x + cameraX, y: player.y, width: player.width, height: player.height };
+            
+            if (playerRect.x < cloudBounds.x + cloudBounds.width &&
+                playerRect.x + playerRect.width > cloudBounds.x &&
+                playerRect.y < cloudBounds.y + cloudBounds.height &&
+                playerRect.y + playerRect.height > cloudBounds.y) {
+                
+                inCloud = true;
+                break; 
+            }
+        }
+
+        if (inCloud) {
+            // Apply gentle lift, stronger than gravity
+            player.velocityY -= player.gravity + 0.04;
+        }
+    }
+
+    function updateUI() {
+        distanceEl.textContent = Math.floor(cameraX / 10);
+        const targetDist = Math.max(0, Math.floor((LANDING_ZONE_START - cameraX) / 10));
+        targetDistanceEl.textContent = targetDist;
+        const fuelPercent = (player.fuel / player.maxFuel) * 100;
+        fuelBarEl.style.width = `${fuelPercent}%`;
+        fuelBarEl.style.backgroundPosition = `${100 - fuelPercent}% 0%`;
+    }
+
+    function handleTakeoff() {
+        // Accelerate along the runway
+        player.x += PLAYER_HORIZONTAL_SPEED * 0.8;
+
+        // Apply physics
+        player.velocityY += player.gravity;
+        player.y += player.velocityY;
+
+        // Keep it on the ground until liftoff speed
+        const groundY = terrainPoints[Math.floor(player.x)] - player.height;
+        if (player.y > groundY) {
+            player.y = groundY;
+            player.velocityY = 0;
+        }
+        
+        // Liftoff
+        if (player.x > RUNWAY_LENGTH * 0.6) {
+             player.velocityY += player.lift * 0.6; // Gentle lift
+        }
+
+        // Transition to playing state
+        if (player.x >= canvas.width / 4) {
+            player.x = canvas.width / 4; // Lock horizontal screen position
+            gameState = 'playing';
+        }
+    }
+
+    function gameLoop() {
+        if (gameState !== 'playing' && gameState !== 'takeoff') return;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // State-based updates
+        if (gameState === 'takeoff') {
+            handleTakeoff();
+        } else if (gameState === 'playing') {
+            cameraX += PLAYER_HORIZONTAL_SPEED;
+            player.update();
+        }
+        
+        enemies.forEach(e => e.update());
+        
+        projectiles.forEach((p, index) => {
+            p.update();
+            // Remove if off-screen
+            const onScreenX = p.x - cameraX;
+            if (onScreenX < -50 || onScreenX > canvas.width + 50 || p.y < -50 || p.y > canvas.height + 50) {
+                projectiles.splice(index, 1);
+            }
+        });
+        
+        // Draw
+        drawStars();
+        clouds.forEach(c => c.draw());
+        drawTerrain();
+        drawLandingPad();
+        
+        enemies.forEach(e => e.draw());
+        projectiles.forEach(p => p.draw());
+        fuelTankers.forEach(ft => ft.draw());
+
+        player.draw();
+
+        handleInteractions();
+        updateUI();
+
+        if (cameraX > LEVEL_WIDTH) {
+            endGame(false, "MISSION FAILED: FLEW PAST ISLAND");
+            return;
+        }
+
+        animationFrameId = requestAnimationFrame(gameLoop);
+    }
+    
+    function showMessage(title, text, buttonText) {
+        messageTitle.textContent = title;
+        messageText.textContent = text;
+        startButton.textContent = buttonText;
+        messageBox.style.display = 'flex';
+    }
+
+    function init() {
+        resizeCanvas();
+        player = new Player();
+        cameraX = 0;
+        terrainPoints = [];
+        enemies = [];
+        projectiles = [];
+        fuelTankers = [];
+        clouds = [];
+        keys = { ArrowUp: false, ArrowDown: false };
+        generateTerrain();
+        // Place player on the runway
+        player.y = terrainPoints[Math.floor(player.x)] - player.height;
+        populateWorld();
+    }
+    
+    function startGame() {
+        init();
+        gameState = 'takeoff';
+        messageBox.style.display = 'none';
+        gameLoop();
+    }
+
+    function endGame(isWin, message) {
+        cancelAnimationFrame(animationFrameId);
+        if (isWin) {
+            gameState = 'won';
+            showMessage('MISSION ACCOMPLISHED', message, 'Play Again');
+        } else {
+            gameState = 'gameOver';
+            showMessage('MISSION FAILED', message, 'Try Again');
+        }
+    }
+
+    // --- Event Listeners ---
+    window.addEventListener('resize', resizeCanvas);
+    
+    window.addEventListener('keydown', (e) => {
+        if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && gameState === 'playing') {
+            e.preventDefault();
+            keys[e.code] = true;
+        }
+        // Cheat Codes
+        if (e.code === 'KeyU' && gameState === 'playing') {
+            e.preventDefault();
+            if(player) {
+                player.y = 10; // Move to top (with a small margin)
+                player.velocityY = 0;
+            }
+        }
+        if (e.code === 'KeyF' && gameState === 'playing') {
+            e.preventDefault();
+            if(player) {
+                player.fuel = player.maxFuel; // Instantly refuel
+            }
+        }
+        if (e.code === 'KeyZ' && gameState === 'playing') {
+            e.preventDefault();
+            if(player && gameState === 'playing') {
+                cameraX += 1000; // 1000 units = 100 km
+                // Prevent zooming past the end
+                if (cameraX > LEVEL_WIDTH) {
+                    cameraX = LEVEL_WIDTH;
+                }
+            }
+        }
+    });
+
+    window.addEventListener('keyup', (e) => {
+        if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+            e.preventDefault();
+            keys[e.code] = false;
+        }
+    });
+    
+    startButton.addEventListener('click', () => {
+        startGame();
+    });
+
+    // Initial setup
+    resizeCanvas();
+    showMessage('ISLAND STRIKE', 'Use UP/DOWN arrow keys to navigate. Avoid enemy fire and manage your fuel. Reach the landing pad to win.', 'Begin Takeoff');
+
+</script>
+</body>
+</html>
